@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-time Chat with Streaming</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.1);
+            width: 90%;
+            max-width: 800px;
+            height: 90vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .header h1 {
+            margin-bottom: 10px;
+        }
+
+        .user-info {
+            font-size: 14px;
+            opacity: 0.9;
+        }
+
+        .chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .messages-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f8f9fa;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 12px 16px;
+            border-radius: 20px;
+            max-width: 70%;
+            word-wrap: break-word;
+            position: relative;
+            animation: fadeIn 0.3s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .message.own {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            margin-left: auto;
+            border-bottom-right-radius: 5px;
+        }
+
+        .message.other {
+            background: white;
+            color: #333;
+            border: 1px solid #e9ecef;
+            border-bottom-left-radius: 5px;
+        }
+
+        .message-header {
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .message.own .message-header {
+            color: rgba(255,255,255,0.8);
+        }
+
+        .message.other .message-header {
+            color: #667eea;
+        }
+
+        .message-content {
+            line-height: 1.4;
+        }
+
+        .message-time {
+            font-size: 10px;
+            opacity: 0.7;
+            margin-top: 5px;
+        }
+
+        .file-message {
+            border: 2px dashed #667eea;
+            background: #f8f9ff;
+            padding: 15px;
+            border-radius: 10px;
+        }
+
+        .file-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .file-icon {
+            font-size: 24px;
+        }
+
+        .download-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 12px;
+            margin-top: 10px;
+            transition: all 0.3s ease;
+        }
+
+        .download-btn:hover {
+            background: #5a6fd8;
+            transform: translateY(-1px);
+        }
+
+        .input-container {
+            padding: 20px;
+            background: white;
+            border-top: 1px solid #e9ecef;
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+        }
+
+        .message-input {
+            flex: 1;
+            border: 2px solid #e9ecef;
+            border-radius: 25px;
+            padding: 12px 20px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s ease;
+            resize: none;
+            min-height: 20px;
+            max-height: 100px;
+        }
+
+        .message-input:focus {
+            border-color: #667eea;
+        }
+
+        .send-btn, .file-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+            min-width: 60px;
+        }
+
+        .send-btn:hover, .file-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .typing-indicator {
+            padding: 10px 20px;
+            font-style: italic;
+            color: #666;
+            font-size: 12px;
+            background: #f8f9fa;
+            border-top: 1px solid #e9ecef;
+        }
+
+        .status-message {
+            text-align: center;
+            padding: 10px;
+            font-size: 12px;
+            color: #666;
+            font-style: italic;
+            background: rgba(102, 126, 234, 0.1);
+            margin: 10px;
+            border-radius: 10px;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 4px;
+            background: #e9ecef;
+            border-radius: 2px;
+            margin-top: 10px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                width: 100%;
+                height: 100vh;
+                border-radius: 0;
+            }
+            
+            .message {
+                max-width: 85%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🚀 Real-time Chat</h1>
+            <div class="user-info">
+                <span id="username-display">Anonymous</span> | 
+                <span id="connection-status">Connecting...</span>
+            </div>
+        </div>
+        
+        <div class="chat-container">
+            <div class="messages-container" id="messages"></div>
+            <div class="typing-indicator" id="typing-indicator" style="display: none;"></div>
+            
+            <div class="input-container">
+                <textarea id="messageInput" class="message-input" placeholder="Type your message..." rows="1"></textarea>
+                <input type="file" id="fileInput" class="file-input" accept="*/*">
+                <button id="fileBtn" class="file-btn">📁</button>
+                <button id="sendBtn" class="send-btn">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class ChatApp {
+            constructor() {
+                this.socket = io();
+                this.username = this.getUsername();
+                this.isTyping = false;
+                this.typingTimeout = null;
+                
+                this.initializeElements();
+                this.setupEventListeners();
+                this.setupSocketListeners();
+                
+                // Join the chat
+                this.socket.emit('join', this.username);
+            }
+
+            getUsername() {
+                let username = localStorage.getItem('chatUsername');
+                if (!username) {
+                    username = prompt('Enter your username:') || 'Anonymous';
+                    localStorage.setItem('chatUsername', username);
+                }
+                return username;
+            }
+
+            initializeElements() {
+                this.messagesContainer = document.getElementById('messages');
+                this.messageInput = document.getElementById('messageInput');
+                this.sendBtn = document.getElementById('sendBtn');
+                this.fileBtn = document.getElementById('fileBtn');
+                this.fileInput = document.getElementById('fileInput');
+                this.typingIndicator = document.getElementById('typing-indicator');
+                this.usernameDisplay = document.getElementById('username-display');
+                this.connectionStatus = document.getElementById('connection-status');
+
+                this.usernameDisplay.textContent = this.username;
+            }
+
+            setupEventListeners() {
+                this.sendBtn.addEventListener('click', () => this.sendMessage());
+                this.fileBtn.addEventListener('click', () => this.fileInput.click());
+                this.fileInput.addEventListener('change', (e) => this.handleFileUpload(e));
+                
+                this.messageInput.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        this.sendMessage();
+                    } else {
+                        this.handleTyping();
+                    }
+                });
+
+                this.messageInput.addEventListener('input', () => {
+                    this.adjustTextareaHeight();
+                });
+
+                // Auto-resize textarea
+                this.adjustTextareaHeight();
+            }
+
+            adjustTextareaHeight() {
+                this.messageInput.style.height = 'auto';
+                this.messageInput.style.height = Math.min(this.messageInput.scrollHeight, 100) + 'px';
+            }
+
+            setupSocketListeners() {
+                this.socket.on('connect', () => {
+                    this.connectionStatus.textContent = 'Connected';
+                    this.connectionStatus.style.color = '#4CAF50';
+                });
+
+                this.socket.on('disconnect', () => {
+                    this.connectionStatus.textContent = 'Disconnected';
+                    this.connectionStatus.style.color = '#f44336';
+                });
+
+                this.socket.on('message', (message) => {
+                    this.displayMessage(message);
+                });
+
+                this.socket.on('messageHistory', (messages) => {
+                    messages.forEach(message => this.displayMessage(message, false));
+                });
+
+                this.socket.on('userJoined', (username) => {
+                    this.displayStatusMessage(`${username} joined the chat`);
+                });
+
+                this.socket.on('userLeft', (username) => {
+                    this.displayStatusMessage(`${username} left the chat`);
+                });
+
+                this.socket.on('typing', (data) => {
+                    this.showTypingIndicator(data.username);
+                });
+
+                this.socket.on('stopTyping', (data) => {
+                    this.hideTypingIndicator();
+                });
+            }
+
+            sendMessage() {
+                const content = this.messageInput.value.trim();
+                if (content) {
+                    this.socket.emit('message', {
+                        username: this.username,
+                        content: content
+                    });
+                    
+                    this.messageInput.value = '';
+                    this.adjustTextareaHeight();
+                    this.stopTyping();
+                }
+            }
+
+            displayMessage(message, animate = true) {
+                const messageDiv = document.createElement('div');
+                messageDiv.className = `message ${message.username === this.username ? 'own' : 'other'}`;
+                
+                if (message.type === 'file') {
+                    messageDiv.innerHTML = `
+                        <div class="message-header">${message.username}</div>
+                        <div class="file-message">
+                            <div class="file-info">
+                                <span class="file-icon">📄</span>
+                                <div>
+                                    <div><strong>${message.fileName}</strong></div>
+                                    <div style="font-size: 12px; color: #666;">
+                                        ${this.formatFileSize(message.fileSize)}
+                                    </div>
+                                </div>
+                            </div>
+                            <button class="download-btn" onclick="window.open('${message.downloadUrl}', '_blank')">
+                                📥 Download
+                            </button>
+                        </div>
+                        <div class="message-time">${this.formatTime(message.timestamp)}</div>
+                    `;
+                } else {
+                    messageDiv.innerHTML = `
+                        <div class="message-header">${message.username}</div>
+                        <div class="message-content">${this.escapeHtml(message.content)}</div>
+                        <div class="message-time">${this.formatTime(message.timestamp)}</div>
+                    `;
+                }
+
+                this.messagesContainer.appendChild(messageDiv);
+                this.scrollToBottom();
+            }
+
+            displayStatusMessage(text) {
+                const statusDiv = document.createElement('div');
+                statusDiv.className = 'status-message';
+                statusDiv.textContent = text;
+                this.messagesContainer.appendChild(statusDiv);
+                this.scrollToBottom();
+            }
+
+            handleFileUpload(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('username', this.username);
+
+                // Show upload progress
+                const progressDiv = this.createProgressIndicator(file.name);
+                this.messagesContainer.appendChild(progressDiv);
+                this.scrollToBottom();
+
+                fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+                    progressDiv.remove();
+                })
+                .catch(error => {
+                    console.error('Upload error:', error);
+                    progressDiv.remove();
+                    this.displayStatusMessage(`Upload failed: ${error.message}`);
+                });
+
+                // Reset file input
+                this.fileInput.value = '';
+            }
+
+            createProgressIndicator(fileName) {
+                const div = document.createElement('div');
+                div.className = 'status-message';
+                div.innerHTML = `
+                    <div>Uploading: ${fileName}</div>
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: 100%"></div>
+                    </div>
+                `;
+                return div;
+            }
+
+            handleTyping() {
+                if (!this.isTyping) {
+                    this.isTyping = true;
+                    this.socket.emit('typing', { username: this.username });
+                }
+
+                clearTimeout(this.typingTimeout);
+                this.typingTimeout = setTimeout(() => {
+                    this.stopTyping();
+                }, 1000);
+            }
+
+            stopTyping() {
+                if (this.isTyping) {
+                    this.isTyping = false;
+                    this.socket.emit('stopTyping', { username: this.username });
+                }
+                clearTimeout(this.typingTimeout);
+            }
+
+            showTypingIndicator(username) {
+                this.typingIndicator.textContent = `${username} is typing...`;
+                this.typingIndicator.style.display = 'block';
+            }
+
+            hideTypingIndicator() {
+                this.typingIndicator.style.display = 'none';
+            }
+
+            formatTime(timestamp) {
+                return new Date(timestamp).toLocaleTimeString([], { 
+                    hour: '2-digit', 
+                    minute: '2-digit' 
+                });
+            }
+
+            formatFileSize(bytes) {
+                if (bytes === 0) return '0 Bytes';
+                const k = 1024;
+                const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+                const i = Math.floor(Math.log(bytes) / Math.log(k));
+                return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+            }
+
+            escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+
+            scrollToBottom() {
+                this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+            }
+        }
+
+        // Initialize the chat app when DOM is loaded
+        document.addEventListener('DOMContentLoaded', () => {
+            new ChatApp();
+        });
+    </script>
+</body>
+</html>
