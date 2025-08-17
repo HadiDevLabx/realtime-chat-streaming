@@ -6,7 +6,15 @@ const cors = require('cors');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const jwt = require('jsonwebtoken');
 require('dotenv').config();
+
+// Import models
+const User = require('./models/User');
+const Message = require('./models/Message');
+
+// Import routes
+const authRoutes = require('./routes/auth');
 
 const app = express();
 const server = http.createServer(app);
@@ -28,35 +36,14 @@ if (!fs.existsSync('uploads')) {
   fs.mkdirSync('uploads');
 }
 
+// Routes
+app.use('/api/auth', authRoutes);
+
 // MongoDB connection
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/chat-app';
 mongoose.connect(MONGODB_URI)
   .then(() => console.log('Connected to MongoDB'))
   .catch(err => console.error('MongoDB connection error:', err));
-
-// Message Schema
-const messageSchema = new mongoose.Schema({
-  username: { type: String, required: true },
-  content: { type: String, required: true },
-  timestamp: { type: Date, default: Date.now },
-  type: { type: String, enum: ['text', 'file'], default: 'text' },
-  fileName: String,
-  fileSize: Number,
-  filePath: String
-});
-
-const Message = mongoose.model('Message', messageSchema);
-
-// User Schema
-const userSchema = new mongoose.Schema({
-  username: { type: String, required: true, unique: true },
-  email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
-  isOnline: { type: Boolean, default: false },
-  lastSeen: { type: Date, default: Date.now }
-});
-
-const User = mongoose.model('User', userSchema);
 
 // File upload configuration
 const storage = multer.diskStorage({
@@ -84,7 +71,17 @@ app.get('/', (req, res) => {
 // API Routes
 app.get('/api/messages', async (req, res) => {
   try {
-    const messages = await Message.find().sort({ timestamp: -1 }).limit(50);
+    const token = req.header('Authorization')?.replace('Bearer ', '');
+    if (!token) {
+      return res.status(401).json({ error: 'Access denied. Please login.' });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback-secret-key');
+    const messages = await Message.find()
+      .populate('userId', 'username')
+      .sort({ timestamp: -1 })
+      .limit(50);
+    
     res.json(messages.reverse());
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch messages' });
@@ -97,10 +94,21 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    const { username } = req.body;
+    const token = req.header('Authorization')?.replace('Bearer ', '');
+    if (!token) {
+      return res.status(401).json({ error: 'Access denied. Please login.' });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback-secret-key');
+    const user = await User.findById(decoded.userId);
+    
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid token. User not found.' });
+    }
     
     const message = new Message({
-      username: username || 'Anonymous',
+      username: user.username,
+      userId: user._id,
       content: `Shared a file: ${req.file.originalname}`,
       type: 'file',
       fileName: req.file.originalname,
@@ -114,12 +122,14 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
     io.emit('message', {
       _id: message._id,
       username: message.username,
+      userId: message.userId,
       content: message.content,
       timestamp: message.timestamp,
       type: message.type,
       fileName: message.fileName,
       fileSize: message.fileSize,
-      downloadUrl: `/uploads/${req.file.filename}`
+      downloadUrl: `/uploads/${req.file.filename}`,
+      avatar: user.getAvatarColor()
     });
 
     res.json({
@@ -181,38 +191,83 @@ app.get('/download/:filename', (req, res) => {
 io.on('connection', (socket) => {
   console.log('A user connected:', socket.id);
 
-  // Handle user joining
-  socket.on('join', async (username) => {
-    socket.username = username;
-    
-    // Update user online status
+  // Handle user authentication and joining
+  socket.on('authenticate', async (token) => {
     try {
-      await User.findOneAndUpdate(
-        { username },
-        { isOnline: true, lastSeen: new Date() },
-        { upsert: true }
-      );
-    } catch (error) {
-      console.error('Error updating user status:', error);
-    }
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback-secret-key');
+      const user = await User.findById(decoded.userId);
+      
+      if (!user) {
+        socket.emit('authError', 'Invalid token');
+        return;
+      }
 
-    // Broadcast user joined
-    socket.broadcast.emit('userJoined', username);
-    
-    // Send recent messages to the new user
-    try {
-      const recentMessages = await Message.find().sort({ timestamp: -1 }).limit(50);
-      socket.emit('messageHistory', recentMessages.reverse());
+      socket.userId = user._id;
+      socket.username = user.username;
+      
+      // Update user online status and socket ID
+      user.isOnline = true;
+      user.lastSeen = new Date();
+      user.socketId = socket.id;
+      await user.save();
+
+      // Join user to their own room
+      socket.join(user._id.toString());
+      
+      // Broadcast user joined
+      socket.broadcast.emit('userJoined', {
+        username: user.username,
+        avatar: user.getAvatarColor()
+      });
+      
+      // Send recent messages to the authenticated user
+      const recentMessages = await Message.find()
+        .populate('userId', 'username')
+        .sort({ timestamp: -1 })
+        .limit(50);
+      
+      const messagesWithAvatars = recentMessages.reverse().map(msg => ({
+        _id: msg._id,
+        username: msg.username,
+        userId: msg.userId,
+        content: msg.content,
+        timestamp: msg.timestamp,
+        type: msg.type,
+        fileName: msg.fileName,
+        fileSize: msg.fileSize,
+        downloadUrl: msg.type === 'file' ? `/uploads/${path.basename(msg.filePath)}` : null,
+        avatar: msg.userId ? User.findById(msg.userId).then(u => u?.getAvatarColor()) : '#999'
+      }));
+      
+      socket.emit('messageHistory', messagesWithAvatars);
+      socket.emit('authenticated', { 
+        username: user.username, 
+        avatar: user.getAvatarColor() 
+      });
+      
     } catch (error) {
-      console.error('Error fetching message history:', error);
+      console.error('Authentication error:', error);
+      socket.emit('authError', 'Authentication failed');
     }
   });
 
   // Handle new messages
   socket.on('message', async (data) => {
     try {
+      if (!socket.userId) {
+        socket.emit('error', 'Please authenticate first');
+        return;
+      }
+
+      const user = await User.findById(socket.userId);
+      if (!user) {
+        socket.emit('error', 'User not found');
+        return;
+      }
+
       const message = new Message({
-        username: data.username,
+        username: user.username,
+        userId: user._id,
         content: data.content,
         type: 'text'
       });
@@ -223,41 +278,54 @@ io.on('connection', (socket) => {
       io.emit('message', {
         _id: message._id,
         username: message.username,
+        userId: message.userId,
         content: message.content,
         timestamp: message.timestamp,
-        type: message.type
+        type: message.type,
+        avatar: user.getAvatarColor()
       });
     } catch (error) {
       console.error('Error saving message:', error);
+      socket.emit('error', 'Failed to send message');
     }
   });
 
   // Handle typing indicators
   socket.on('typing', (data) => {
-    socket.broadcast.emit('typing', data);
+    if (socket.username) {
+      socket.broadcast.emit('typing', { 
+        username: socket.username,
+        avatar: data.avatar 
+      });
+    }
   });
 
   socket.on('stopTyping', (data) => {
-    socket.broadcast.emit('stopTyping', data);
+    if (socket.username) {
+      socket.broadcast.emit('stopTyping', { 
+        username: socket.username 
+      });
+    }
   });
 
   // Handle disconnection
   socket.on('disconnect', async () => {
     console.log('User disconnected:', socket.id);
     
-    if (socket.username) {
-      // Update user offline status
+    if (socket.userId) {
       try {
-        await User.findOneAndUpdate(
-          { username: socket.username },
-          { isOnline: false, lastSeen: new Date() }
-        );
+        // Update user offline status
+        await User.findByIdAndUpdate(socket.userId, {
+          isOnline: false,
+          lastSeen: new Date(),
+          socketId: null
+        });
+
+        // Broadcast user left
+        socket.broadcast.emit('userLeft', socket.username);
       } catch (error) {
         console.error('Error updating user status on disconnect:', error);
       }
-
-      // Broadcast user left
-      socket.broadcast.emit('userLeft', socket.username);
     }
   });
 });

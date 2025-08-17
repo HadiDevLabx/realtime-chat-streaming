@@ -3,9 +3,78 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Real-time Chat with Streaming</title>
-    <script src="/socket.io/socket.io.js"></script>
+    <title>Secure Chat - Redirecting...</title>
     <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+        }
+        
+        .loading {
+            font-size: 24px;
+        }
+        
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid rgba(255,255,255,0.3);
+            border-top: 4px solid white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div>
+        <div class="loading">🔒 Secure Chat</div>
+        <div class="spinner"></div>
+        <p>Redirecting to login...</p>
+    </div>
+
+    <script>
+        // Check if user is already authenticated
+        const token = localStorage.getItem('authToken');
+        
+        if (token) {
+            // Verify token and redirect to chat
+            fetch('/api/auth/me', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            })
+            .then(response => {
+                if (response.ok) {
+                    window.location.href = '/chat.html';
+                } else {
+                    // Invalid token, clear and go to login
+                    localStorage.removeItem('authToken');
+                    localStorage.removeItem('currentUser');
+                    window.location.href = '/login.html';
+                }
+            })
+            .catch(() => {
+                // Network error, go to login
+                window.location.href = '/login.html';
+            });
+        } else {
+            // No token, go to login
+            window.location.href = '/login.html';
+        }
+    </script>
+</body>
+</html>
         * {
             margin: 0;
             padding: 0;
