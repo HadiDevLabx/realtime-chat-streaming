@@ -7,23 +7,28 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - MONGODB_URI=mongodb+srv://hamdan12122211:YOUR_PASSWORD@petsdb.tkmut4k.mongodb.net/chat-streaming?retryWrites=true&w=majority
-
-    depends_on:
-      - mongo
+      - MONGODB_URI=${MONGODB_URI:-mongodb+srv://hamdan12122211:hSkHAU9ezDJUlDo5@petsdb.tkmut4k.mongodb.net/chat-streaming?retryWrites=true&w=majority}
+      - JWT_SECRET=${JWT_SECRET:-your-super-secret-jwt-key-change-this-in-production-12345}
+      - PORT=${PORT:-3000}
+    env_file:
+      - .env
     volumes:
       - ./uploads:/app/uploads
     restart: unless-stopped
+    # Remove depends_on mongo since we're using MongoDB Atlas
+    # depends_on:
+    #   - mongo
 
-  mongo:
-    image: mongo:6.0
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-    environment:
-      - MONGO_INITDB_DATABASE=chat-streaming
-    restart: unless-stopped
+  # Optional: Local MongoDB for development (commented out since using Atlas)
+  # mongo:
+  #   image: mongo:6.0
+  #   ports:
+  #     - "27017:27017"
+  #   volumes:
+  #     - mongo_data:/data/db
+  #   environment:
+  #     - MONGO_INITDB_DATABASE=chat-streaming
+  #   restart: unless-stopped
 
   nginx:
     image: nginx:alpine

@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - MONGODB_URI=mongodb://mongo:27017/chat-streaming
+      - JWT_SECRET=dev-secret-key-12345
+      - PORT=3000
+    depends_on:
+      - mongo
+    volumes:
+      - ./uploads:/app/uploads
+      - ./:/app
+      - /app/node_modules
+    restart: unless-stopped
+    command: npm run dev
+
+  mongo:
+    image: mongo:6.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      - MONGO_INITDB_DATABASE=chat-streaming
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
